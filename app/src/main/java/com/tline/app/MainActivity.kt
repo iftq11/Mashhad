@@ -44,6 +44,9 @@ class MainActivity : ComponentActivity() {
                 mutableStateOf(if (profiles.isEmpty()) Screen.PROFILES else Screen.HOME)
             }
             var detailItem by remember { mutableStateOf<MetaItem?>(null) }
+            var detailRow by remember { mutableStateOf<List<MetaItem>>(emptyList()) }
+            var detailIndex by remember { mutableStateOf(0) }
+            var detailOrigin by remember { mutableStateOf<PosterOrigin?>(null) }
             var playerStream by remember { mutableStateOf<StreamItem?>(null) }
             var rows by remember { mutableStateOf<List<CatalogRow>>(emptyList()) }
             var rowsLoading by remember { mutableStateOf(false) }
@@ -97,7 +100,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 CompositionLocalProvider(
                     LocalAppFont provides fontFor(settings.fontId),
-                    LocalBorderColor provides Color(settings.borderColor)
+                    LocalBorderColor provides Color(settings.borderColor),
+                    LocalFontScale provides settings.fontScale
                 ) {
                     Box(Modifier.fillMaxSize().background(Color(0xFF0B0D12))) {
                         val profile = currentProfile
@@ -139,12 +143,16 @@ class MainActivity : ComponentActivity() {
                                         settings = settings,
                                         rows = rows,
                                         loading = rowsLoading,
-                                        onOpenItem = {
-                                            detailItem = it
+                                        onOpenItem = { item, rowItems, index, origin ->
+                                            detailItem = item
+                                            detailRow = rowItems
+                                            detailIndex = index
+                                            detailOrigin = origin
                                             screen = Screen.DETAIL
                                         },
                                         onMenu = { action ->
                                             screen = when (action) {
+                                                MenuAction.HOME -> Screen.HOME
                                                 MenuAction.SETTINGS -> Screen.SETTINGS
                                                 MenuAction.ADDONS -> Screen.ADDONS
                                                 MenuAction.LIBRARY -> Screen.LIBRARY
@@ -160,8 +168,14 @@ class MainActivity : ComponentActivity() {
                                 if (item != null) {
                                     DetailScreen(
                                         initialItem = item,
+                                        rowItems = detailRow.ifEmpty { listOf(item) },
+                                        initialIndex = detailIndex,
+                                        origin = detailOrigin,
                                         addons = addons,
-                                        inLibrary = library.any { it.id == item.id && it.type == item.type },
+                                        inLibraryFor = { target ->
+                                            library.any { it.id == target.id && it.type == target.type }
+                                        },
+                                        onCurrentItemChanged = { detailItem = it },
                                         onToggleLibrary = { target ->
                                             val exists = library.any { it.id == target.id && it.type == target.type }
                                             library = if (exists) {
@@ -225,6 +239,9 @@ class MainActivity : ComponentActivity() {
                                     settings = settings,
                                     onOpenItem = {
                                         detailItem = it
+                                        detailRow = listOf(it)
+                                        detailIndex = 0
+                                        detailOrigin = null
                                         screen = Screen.DETAIL
                                     },
                                     onRemove = { target ->
@@ -242,6 +259,9 @@ class MainActivity : ComponentActivity() {
                                     settings = settings,
                                     onOpenItem = {
                                         detailItem = it
+                                        detailRow = listOf(it)
+                                        detailIndex = 0
+                                        detailOrigin = null
                                         screen = Screen.DETAIL
                                     },
                                     onBack = { screen = Screen.HOME }
