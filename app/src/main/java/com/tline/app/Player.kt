@@ -1,5 +1,12 @@
 package com.tline.app
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -87,6 +94,21 @@ fun PlayerScreen(
     var duration by remember { mutableLongStateOf(0L) }
     var panel by remember { mutableStateOf(PlayerPanel.NONE) }
     var tracksVersion by remember { mutableStateOf(0) }
+    val panelFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    val audioFocus = remember { FocusRequester() }
+    val subsFocus = remember { FocusRequester() }
+    val infoFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(120)
+        try { playFocus.requestFocus() } catch (e: Exception) { }
+    }
+    LaunchedEffect(panel) {
+        if (panel != PlayerPanel.NONE) {
+            delay(120)
+            try { panelFocus.requestFocus() } catch (e: Exception) { }
+        }
+    }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -174,10 +196,11 @@ fun PlayerScreen(
                             if (options.isEmpty()) {
                                 TText("لا توجد مسارات صوت متاحة بعد.", fontSize = 15.sp, color = Color.White.copy(alpha = 0.8f))
                             } else {
-                                options.forEach { opt ->
+                                options.forEachIndexed { optIndex, opt ->
                                     GlassButton(
                                         text = (if (opt.selected) "✓ " else "") + opt.label,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth()
+                                            .then(if (optIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
                                         selected = opt.selected
                                     ) { selectTrack(C.TRACK_TYPE_AUDIO, opt) }
                                 }
@@ -190,10 +213,11 @@ fun PlayerScreen(
                             if (options.isEmpty()) {
                                 TText("لا توجد ترجمات مضمّنة في هذا المصدر.", fontSize = 15.sp, color = Color.White.copy(alpha = 0.8f))
                             } else {
-                                options.forEach { opt ->
+                                options.forEachIndexed { optIndex, opt ->
                                     GlassButton(
                                         text = (if (opt.selected) "✓ " else "") + opt.label,
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier.fillMaxWidth()
+                                            .then(if (optIndex == 0) Modifier.focusRequester(panelFocus) else Modifier),
                                         selected = opt.selected
                                     ) { selectTrack(C.TRACK_TYPE_TEXT, opt) }
                                 }
@@ -213,42 +237,30 @@ fun PlayerScreen(
                         PlayerPanel.NONE -> Unit
                     }
                     Spacer(Modifier.height(4.dp))
-                    GlassButton("إغلاق", modifier = Modifier.fillMaxWidth()) { panel = PlayerPanel.NONE }
+                    GlassButton("إغلاق", modifier = Modifier.fillMaxWidth().then(if (panel == PlayerPanel.INFO) Modifier.focusRequester(panelFocus) else Modifier)) { panel = PlayerPanel.NONE }
                 }
             }
 
-            // Bottom controls: seek bar, and under it audio / subtitles / (!)
+            // Bottom controls: seek bar, and directly under it one row of
+            // monochrome glass icons (play/pause, audio, subtitles, !).
+            // No back button above the bar (remote Back exits).
             Column(
                 Modifier.align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f))
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
                         )
                     )
-                    .padding(horizontal = 44.dp, vertical = 26.dp)
+                    .padding(horizontal = 44.dp, vertical = 22.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    val playFocus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) {
-                        try { playFocus.requestFocus() } catch (e: Exception) { }
-                    }
-                    GlassButton(
-                        if (playing) "⏸ إيقاف" else "▶ تشغيل",
-                        modifier = Modifier.focusRequester(playFocus)
-                    ) {
-                        if (player.isPlaying) player.pause() else player.play()
-                        playing = player.isPlaying
-                    }
-                    Spacer(Modifier.width(18.dp))
                     TText(
                         "${formatTime(position)} / ${formatTime(duration)}",
                         fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
                     )
-                    Spacer(Modifier.weight(1f))
-                    GlassButton("رجوع") { onBack() }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(8.dp))
                 SeekBar(
                     position = position,
                     duration = duration,
@@ -261,19 +273,99 @@ fun PlayerScreen(
                         if (player.isPlaying) player.pause() else player.play()
                     }
                 )
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    GlassButton("الصوت", icon = "🔊", selected = panel == PlayerPanel.AUDIO) {
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PlayerIconButton(
+                        icon = if (playing) "❚❚" else "▶",
+                        label = if (playing) "إيقاف" else "تشغيل",
+                        modifier = Modifier.focusRequester(playFocus)
+                    ) {
+                        if (player.isPlaying) player.pause() else player.play()
+                        playing = player.isPlaying
+                    }
+                    PlayerIconButton(
+                        icon = "♫",
+                        label = "الصوت",
+                        selected = panel == PlayerPanel.AUDIO,
+                        modifier = Modifier.focusRequester(audioFocus)
+                    ) {
                         tracksVersion++
                         panel = if (panel == PlayerPanel.AUDIO) PlayerPanel.NONE else PlayerPanel.AUDIO
                     }
-                    GlassButton("الترجمة", icon = "CC", selected = panel == PlayerPanel.SUBTITLES) {
+                    PlayerIconButton(
+                        icon = "CC",
+                        label = "الترجمة",
+                        selected = panel == PlayerPanel.SUBTITLES,
+                        modifier = Modifier.focusRequester(subsFocus)
+                    ) {
                         tracksVersion++
                         panel = if (panel == PlayerPanel.SUBTITLES) PlayerPanel.NONE else PlayerPanel.SUBTITLES
                     }
-                    GlassButton("!", selected = panel == PlayerPanel.INFO) {
+                    PlayerIconButton(
+                        icon = "!",
+                        label = "تفاصيل المصدر",
+                        selected = panel == PlayerPanel.INFO,
+                        modifier = Modifier.focusRequester(infoFocus)
+                    ) {
                         panel = if (panel == PlayerPanel.INFO) PlayerPanel.NONE else PlayerPanel.INFO
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * Monochrome glass icon pill: icon only when idle; when focused the pill
+ * smoothly expands and its label fades in beside the icon.
+ */
+@Composable
+private fun PlayerIconButton(
+    icon: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg by animateColorAsState(
+        when {
+            focused -> Color.White
+            selected -> Color.White.copy(alpha = 0.38f)
+            else -> Color.White.copy(alpha = 0.14f)
+        },
+        tween(280), label = "playerIconBg"
+    )
+    val fg by animateColorAsState(
+        if (focused) Color(0xFF14161C) else Color.White,
+        tween(280), label = "playerIconFg"
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(bg)
+            .border(1.dp, Color.White.copy(alpha = if (focused) 0.95f else 0.35f), RoundedCornerShape(24.dp))
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() }
+            .padding(horizontal = 18.dp, vertical = 11.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TText(icon, color = fg, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            AnimatedVisibility(
+                visible = focused,
+                enter = expandHorizontally(tween(320)) + fadeIn(tween(320)),
+                exit = shrinkHorizontally(tween(240)) + fadeOut(tween(200))
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(10.dp))
+                    TText(label, color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
             }
         }
