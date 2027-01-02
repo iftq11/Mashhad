@@ -219,7 +219,7 @@ fun HomeScreen(
                             }
                         }
                         Spacer(Modifier.weight(1f))
-                        TText("TLine", fontSize = 24.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                        TText("مَشهد", fontSize = 24.sp, fontWeight = FontWeight.Black, maxLines = 1)
                     }
 
                     // Hero info on the black gradient (right side)
