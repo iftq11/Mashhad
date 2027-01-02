@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,12 +46,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -105,18 +109,29 @@ fun DetailScreen(
     var focusedSourceIndex by remember { mutableStateOf(-1) }
     var stage1Area by remember { mutableStateOf("top") }
     var focusedButton by remember { mutableStateOf(0) }
+    // Stage 0 control model (explicit user request): focus starts on the
+    // card itself; Right/Left page between works of the same row. The
+    // capsule buttons only become reachable after OK or Down, and Up
+    // from the buttons returns to work-to-work navigation.
+    var buttonsEnabled by remember { mutableStateOf(false) }
+    // Single continuous stage transition (card <-> episodes), driven by
+    // one Animatable and read only inside graphicsLayer blocks so frames
+    // do not recompose the whole scene.
+    val stageAnim = remember { Animatable(0f) }
+    var showExpanded by remember { mutableStateOf(false) }
+    var cardVisible by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
 
     // Grow-from-poster progress: 0 = exactly at the poster rect, 1 = card.
     val grow = remember { Animatable(0f) }
     var exiting by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { grow.animateTo(1f, tween(640)) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, tween(620, easing = FastOutSlowInEasing)) }
 
     fun exitToPoster() {
         if (exiting) return
         exiting = true
         scope.launch {
-            grow.animateTo(0f, tween(480))
+            grow.animateTo(0f, tween(460, easing = FastOutSlowInEasing))
             onBack()
         }
     }
@@ -130,10 +145,14 @@ fun DetailScreen(
         streams = emptyList()
         streamsRequestedFor = null
         focusedSourceIndex = -1
+        buttonsEnabled = false
         onCurrentItemChanged(rowItems[newIndex])
     }
 
     LaunchedEffect(item.id, item.type) {
+        // Let the grow/page motion finish before network + JSON work so it
+        // never competes with the animation frames.
+        delay(if (grow.value < 1f) 680 else 460)
         metaLoading = true
         val base = rowItems.getOrNull(currentIndex) ?: item
         val full = AddonClient.fetchMeta(addons, base)
@@ -149,7 +168,7 @@ fun DetailScreen(
         else if (item.videos.isNotEmpty()) item.videos
         else generatedEpisodes(item)
     }
-    val seasons = remember(episodes) { episodes.map { it.season }.distinct().sorted() }
+    val seasons = remember(episodes) { episodes.groupBy { it.season }.filterValues { it.isNotEmpty() }.keys.sorted() }
     var selectedSeason by remember(item.id) { mutableStateOf(seasons.firstOrNull() ?: 1) }
     LaunchedEffect(seasons) {
         if (selectedSeason !in seasons && seasons.isNotEmpty()) selectedSeason = seasons.first()
@@ -172,16 +191,33 @@ fun DetailScreen(
         }
     }
 
+    val cardFocus = remember { FocusRequester() }
     val stage0Focus = remember { FocusRequester() }
     val stage1Focus = remember { FocusRequester() }
     val expandedFocus = remember { FocusRequester() }
-    LaunchedEffect(stage, expandedEpisode, currentIndex) {
-        delay(140)
+
+    fun goStage(target: Int) {
+        if (target == stage) return
+        buttonsEnabled = false
+        stage = target
+        if (target == 1) showExpanded = true else cardVisible = true
+        scope.launch {
+            stageAnim.animateTo(
+                target.toFloat(),
+                tween(680, easing = FastOutSlowInEasing)
+            )
+            if (target == 0) showExpanded = false else cardVisible = false
+        }
+    }
+
+    LaunchedEffect(stage, expandedEpisode, currentIndex, buttonsEnabled) {
+        delay(if (stage == 1 && expandedEpisode == null) 520 else 140)
         try {
             when {
                 expandedEpisode != null -> expandedFocus.requestFocus()
                 stage == 1 -> stage1Focus.requestFocus()
-                else -> stage0Focus.requestFocus()
+                buttonsEnabled -> stage0Focus.requestFocus()
+                else -> cardFocus.requestFocus()
             }
         } catch (e: Exception) { }
     }
@@ -196,7 +232,7 @@ fun DetailScreen(
     BackHandler {
         when {
             expandedEpisode != null -> collapseEpisode()
-            stage == 1 -> stage = 0
+            stage == 1 -> goStage(0)
             else -> exitToPoster()
         }
     }
@@ -207,89 +243,122 @@ fun DetailScreen(
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when {
-                        stage == 0 && event.key == Key.DirectionDown -> {
-                            stage = 1
-                            true
-                        }
-                        // Paging between works of the same row while zoomed:
-                        // Right on the rightmost button (main action) goes to
-                        // the previous work; Left on the leftmost button
-                        // (info) goes to the next. Inner moves stay normal.
-                        stage == 0 && event.key == Key.DirectionRight &&
-                            focusedButton == 0 && currentIndex > 0 -> {
+                        // Card navigation mode: Right/Left page between
+                        // works of the same row (RTL: Right = previous,
+                        // Left = next). Capsules are unreachable here.
+                        stage == 0 && !buttonsEnabled &&
+                            event.key == Key.DirectionRight && currentIndex > 0 -> {
                             pageTo(currentIndex - 1)
                             true
                         }
-                        stage == 0 && event.key == Key.DirectionLeft &&
-                            focusedButton == 2 && currentIndex < rowItems.size - 1 -> {
+                        stage == 0 && !buttonsEnabled &&
+                            event.key == Key.DirectionLeft &&
+                            currentIndex < rowItems.size - 1 -> {
                             pageTo(currentIndex + 1)
+                            true
+                        }
+                        // OK or Down on the card hands control to the
+                        // capsule buttons.
+                        stage == 0 && !buttonsEnabled &&
+                            (event.key == Key.DirectionCenter ||
+                                event.key == Key.Enter ||
+                                event.key == Key.NumPadEnter ||
+                                event.key == Key.DirectionDown) -> {
+                            buttonsEnabled = true
+                            true
+                        }
+                        // Up from the capsules returns to work navigation;
+                        // Down from the capsules expands to episodes/sources.
+                        stage == 0 && buttonsEnabled &&
+                            event.key == Key.DirectionUp -> {
+                            buttonsEnabled = false
+                            true
+                        }
+                        stage == 0 && buttonsEnabled &&
+                            event.key == Key.DirectionDown -> {
+                            buttonsEnabled = false
+                            goStage(1)
                             true
                         }
                         stage == 1 && expandedEpisode == null && event.key == Key.DirectionUp &&
                             (stage1Area == "chips" ||
                                 (item.type == "series" && seasons.size <= 1) ||
                                 (item.type == "movie" && focusedSourceIndex <= 0)) -> {
-                            stage = 0
+                            goStage(0)
                             true
                         }
                         else -> false
                     }
                 }
         ) {
-            AnimatedContent(
-                targetState = stage,
-                transitionSpec = {
-                    (fadeIn(tween(480)) + scaleIn(tween(480), initialScale = 0.96f))
-                        .togetherWith(fadeOut(tween(340)) + scaleOut(tween(340), targetScale = 1.03f))
-                },
-                label = "detailStage"
-            ) { currentStage ->
-                if (currentStage == 0) {
+            // Expanded scene sits underneath and is revealed by the single
+            // stage animation; the card slides up and fades as episodes
+            // rise. No AnimatedContent crossfade, so screens never overlap.
+            if (showExpanded) {
+                DetailExpandedStage(
+                    item = item,
+                    episodes = seasonEpisodes,
+                    seasons = seasons,
+                    selectedSeason = selectedSeason,
+                    onSelectSeason = { selectedSeason = it },
+                    expandedEpisode = expandedEpisode,
+                    onExpandEpisode = { expandedEpisode = it },
+                    onCollapseEpisode = { collapseEpisode() },
+                    streams = streams,
+                    streamsLoading = streamsLoading,
+                    stage1Focus = stage1Focus,
+                    expandedFocus = expandedFocus,
+                    progress = { stageAnim.value },
+                    onSourceFocused = { focusedSourceIndex = it; stage1Area = "sources" },
+                    onAreaFocused = { stage1Area = it },
+                    onPlay = { onPlay(it, item) }
+                )
+            }
+            Box(
+                Modifier.fillMaxSize().graphicsLayer {
+                    val t = stageAnim.value
+                    translationY = -size.height * 0.22f * t
+                    alpha = (1f - t * 1.6f).coerceIn(0f, 1f)
+                }
+            ) {
+                if (cardVisible) {
                     AnimatedContent(
                         targetState = currentIndex,
                         transitionSpec = {
+                            // Clean full-width slide, Apple TV style: the
+                            // current card leaves entirely as the neighbour
+                            // enters; no fade, so titles never overlap.
                             val dir = pageDirection
-                            (slideInHorizontally(tween(460)) { full -> if (dir > 0) -full / 2 else full / 2 } +
-                                fadeIn(tween(460)))
-                                .togetherWith(
-                                    slideOutHorizontally(tween(460)) { full -> if (dir > 0) full / 2 else -full / 2 } +
-                                        fadeOut(tween(380))
-                                )
+                            slideInHorizontally(tween(480, easing = FastOutSlowInEasing)) { full ->
+                                if (dir > 0) -full else full
+                            } togetherWith slideOutHorizontally(
+                                tween(480, easing = FastOutSlowInEasing)
+                            ) { full -> if (dir > 0) full else -full }
                         },
                         label = "detailPage"
                     ) { index ->
+                        // Only the current card owns the shared focus
+                        // requesters; the outgoing card gets throwaway ones
+                        // so it can never steal focus mid-slide.
+                        val localCardFocus = remember(index) { FocusRequester() }
+                        val localButtonFocus = remember(index) { FocusRequester() }
                         DetailCardStage(
                             item = if (index == currentIndex) item else rowItems[index],
                             metaLoading = metaLoading && index == currentIndex,
                             inLibrary = inLibraryFor(rowItems[index]),
-                            growProgress = grow.value,
-                            origin = origin,
+                            growValue = { grow.value },
+                            origin = if (index == initialIndex) origin else null,
                             prevItem = rowItems.getOrNull(index - 1),
                             nextItem = rowItems.getOrNull(index + 1),
-                            firstFocus = stage0Focus,
+                            cardFocus = if (index == currentIndex) cardFocus else localCardFocus,
+                            buttonsEnabled = buttonsEnabled && index == currentIndex,
+                            firstFocus = if (index == currentIndex) stage0Focus else localButtonFocus,
                             onButtonFocused = { focusedButton = it },
-                            onMainAction = { stage = 1 },
+                            onCardClick = { buttonsEnabled = true },
+                            onMainAction = { goStage(1) },
                             onToggleLibrary = { onToggleLibrary(item) }
                         )
                     }
-                } else {
-                    DetailExpandedStage(
-                        item = item,
-                        episodes = seasonEpisodes,
-                        seasons = seasons,
-                        selectedSeason = selectedSeason,
-                        onSelectSeason = { selectedSeason = it },
-                        expandedEpisode = expandedEpisode,
-                        onExpandEpisode = { expandedEpisode = it },
-                        onCollapseEpisode = { collapseEpisode() },
-                        streams = streams,
-                        streamsLoading = streamsLoading,
-                        stage1Focus = stage1Focus,
-                        expandedFocus = expandedFocus,
-                        onSourceFocused = { focusedSourceIndex = it; stage1Area = "sources" },
-                        onAreaFocused = { stage1Area = it },
-                        onPlay = { onPlay(it, item) }
-                    )
                 }
             }
         }
@@ -307,18 +376,21 @@ private fun DetailCardStage(
     item: MetaItem,
     metaLoading: Boolean,
     inLibrary: Boolean,
-    growProgress: Float,
+    growValue: () -> Float,
     origin: PosterOrigin?,
     prevItem: MetaItem?,
     nextItem: MetaItem?,
+    cardFocus: FocusRequester,
+    buttonsEnabled: Boolean,
     firstFocus: FocusRequester,
     onButtonFocused: (Int) -> Unit,
+    onCardClick: () -> Unit,
     onMainAction: () -> Unit,
     onToggleLibrary: () -> Unit
 ) {
     val density = LocalDensity.current
-    val p = growProgress.coerceIn(0f, 1f)
-    val infoAlpha = ((p - 0.45f) / 0.55f).coerceIn(0f, 1f)
+    // growValue is read only inside graphicsLayer blocks below, so each
+    // animation frame redraws layers without recomposing the card.
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cardWpx = with(density) { (maxWidth - 112.dp).toPx() }
@@ -327,17 +399,35 @@ private fun DetailCardStage(
         val screenHpx = with(density) { maxHeight.toPx() }
 
         // Neighbour slivers peeking at the physical edges (prev = right in RTL).
-        if (prevItem != null && p > 0.6f) {
-            NeighbourSliver(prevItem, Modifier.align(Alignment.CenterStart))
+        if (prevItem != null) {
+            NeighbourSliver(
+                prevItem,
+                Modifier.align(Alignment.CenterStart).graphicsLayer {
+                    alpha = ((growValue() - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                }
+            )
         }
-        if (nextItem != null && p > 0.6f) {
-            NeighbourSliver(nextItem, Modifier.align(Alignment.CenterEnd))
+        if (nextItem != null) {
+            NeighbourSliver(
+                nextItem,
+                Modifier.align(Alignment.CenterEnd).graphicsLayer {
+                    alpha = ((growValue() - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                }
+            )
         }
 
         Box(
             Modifier.fillMaxSize()
                 .padding(horizontal = 56.dp, vertical = 38.dp)
+                .focusProperties { canFocus = !buttonsEnabled }
+                .focusRequester(cardFocus)
+                .focusable()
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { onCardClick() }
                 .graphicsLayer {
+                    val p = growValue().coerceIn(0f, 1f)
                     if (origin != null && cardWpx > 0f && cardHpx > 0f) {
                         val startScaleX = (origin.width / cardWpx).coerceIn(0.05f, 1f)
                         val startScaleY = (origin.height / cardHpx).coerceIn(0.05f, 1f)
@@ -360,7 +450,7 @@ private fun DetailCardStage(
             if (bg.isNotBlank()) {
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(bg).size(1600, 900).crossfade(150).build(),
+                        .data(bg).size(1280, 720).crossfade(0).build(),
                     contentDescription = item.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -370,14 +460,14 @@ private fun DetailCardStage(
             }
             // While growing/shrinking, the poster itself is what travels;
             // it crossfades into the backdrop as the card settles.
-            if (item.poster.isNotBlank() && p < 0.98f) {
+            if (item.poster.isNotBlank()) {
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(item.poster).size(480, 720).build(),
+                        .data(item.poster).size(320, 480).crossfade(0).build(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
-                        .graphicsLayer { alpha = (1f - p).coerceIn(0f, 1f) }
+                        .graphicsLayer { alpha = (1f - growValue()).coerceIn(0f, 1f) }
                 )
             }
             // Darken towards the info side (right, RTL) and the bottom.
@@ -404,14 +494,14 @@ private fun DetailCardStage(
             Row(
                 Modifier.fillMaxSize()
                     .padding(horizontal = 42.dp, vertical = 32.dp)
-                    .graphicsLayer { alpha = infoAlpha },
+                    .graphicsLayer { alpha = ((growValue() - 0.45f) / 0.55f).coerceIn(0f, 1f) },
                 verticalAlignment = Alignment.Bottom
             ) {
                 Column(Modifier.width(620.dp)) {
                     if (item.logo.isNotBlank()) {
                         AsyncImage(
                             model = ImageRequest.Builder(LocalContext.current)
-                                .data(item.logo).size(640, 200).crossfade(120).build(),
+                                .data(item.logo).size(560, 180).crossfade(0).build(),
                             contentDescription = item.name,
                             contentScale = ContentScale.Fit,
                             alignment = Alignment.CenterStart,
@@ -463,16 +553,23 @@ private fun DetailCardStage(
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         GlassButton(
-                            if (item.type == "series") "▶  الحلقات" else "▶  المصادر والتشغيل",
-                            modifier = Modifier.focusRequester(firstFocus),
+                            text = buildString {
+                                append(if (item.type == "series") "▶  الحلقات" else "▶  المصادر والتشغيل")
+                                if (item.runtime.isNotBlank()) append("  •  ${item.runtime}")
+                            },
+                            modifier = Modifier.width(320.dp)
+                                .focusProperties { canFocus = buttonsEnabled }
+                                .focusRequester(firstFocus),
                             onFocusChanged = { if (it) onButtonFocused(0) }
                         ) { onMainAction() }
                         GlassButton(
                             if (inLibrary) "✓" else "+",
+                            modifier = Modifier.focusProperties { canFocus = buttonsEnabled },
                             onFocusChanged = { if (it) onButtonFocused(1) }
                         ) { onToggleLibrary() }
                         GlassButton(
                             "ℹ",
+                            modifier = Modifier.focusProperties { canFocus = buttonsEnabled },
                             onFocusChanged = { if (it) onButtonFocused(2) }
                         ) { onMainAction() }
                     }
@@ -502,11 +599,11 @@ private fun DetailCardStage(
 
         // Top edge of the next row peeking from the bottom margin.
         val peek = listOfNotNull(prevItem, nextItem)
-        if (peek.isNotEmpty() && p > 0.6f) {
+        if (peek.isNotEmpty()) {
             Row(
                 Modifier.align(Alignment.BottomCenter)
                     .offset(y = 14.dp)
-                    .graphicsLayer { alpha = 0.75f },
+                    .graphicsLayer { alpha = 0.75f * ((growValue() - 0.6f) / 0.4f).coerceIn(0f, 1f) },
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 peek.forEach { neighbour ->
@@ -549,6 +646,7 @@ private fun DetailExpandedStage(
     streamsLoading: Boolean,
     stage1Focus: FocusRequester,
     expandedFocus: FocusRequester,
+    progress: () -> Float,
     onSourceFocused: (Int) -> Unit,
     onAreaFocused: (String) -> Unit,
     onPlay: (StreamItem) -> Unit
@@ -556,32 +654,42 @@ private fun DetailExpandedStage(
     Box(Modifier.fillMaxSize()) {
         val bg = item.background.ifBlank { item.poster }
         if (bg.isNotBlank()) {
+            // Muted backdrop without an expensive blur pass: desaturated
+            // image under a heavy dark veil, so faces never stay clear
+            // behind the episodes. Same cached size as the card backdrop.
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
-                    .data(bg).size(1280, 720).crossfade(150).build(),
+                    .data(bg).size(1280, 720).crossfade(0).build(),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().blur(30.dp)
+                colorFilter = ColorFilter.colorMatrix(
+                    ColorMatrix().apply { setToSaturation(0.25f) }
+                ),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    val t = progress()
+                    alpha = t
+                    val sc = 1.10f - 0.04f * t
+                    scaleX = sc; scaleY = sc
+                }
             )
-        } else {
-            PosterImage(item, Modifier.fillMaxSize())
         }
-        // Dimmed, muted backdrop while choosing an episode (like the video).
         Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.Black.copy(alpha = 0.62f),
-                        Color(0xFF0B0D12).copy(alpha = 0.82f),
-                        Color(0xFF0B0D12).copy(alpha = 0.96f)
+            Modifier.fillMaxSize().graphicsLayer { alpha = progress() }
+                .background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.78f),
+                            Color(0xFF0B0D12).copy(alpha = 0.90f),
+                            Color(0xFF0B0D12).copy(alpha = 0.98f)
+                        )
                     )
                 )
-            )
         )
         // Soft glow behind the title.
         Box(
             Modifier.align(Alignment.TopCenter)
                 .width(560.dp).height(190.dp)
+                .graphicsLayer { alpha = progress() }
                 .background(
                     Brush.radialGradient(
                         listOf(Color.White.copy(alpha = 0.16f), Color.Transparent)
@@ -591,12 +699,17 @@ private fun DetailExpandedStage(
 
         Column(
             Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 26.dp)
+                .graphicsLayer {
+                    val t = progress()
+                    translationY = size.height * 0.10f * (1f - t)
+                    alpha = ((t - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                }
         ) {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (item.logo.isNotBlank()) {
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
-                            .data(item.logo).size(560, 180).crossfade(120).build(),
+                            .data(item.logo).size(560, 180).crossfade(0).build(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.height(56.dp).width(340.dp)
@@ -630,7 +743,7 @@ private fun DetailExpandedStage(
                         Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        TText("الموسم $selectedSeason", fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        TText(seasonLabel(selectedSeason), fontSize = 21.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.weight(1f))
                         if (seasons.size > 1) {
                             Row(
@@ -639,7 +752,7 @@ private fun DetailExpandedStage(
                             ) {
                                 seasons.forEachIndexed { index, season ->
                                     GlassButton(
-                                        "الموسم $season",
+                                        seasonLabel(season),
                                         selected = season == selectedSeason,
                                         modifier = if (index == 0) Modifier.focusRequester(stage1Focus) else Modifier
                                     ) { onSelectSeason(season) }
@@ -691,7 +804,7 @@ private fun DetailExpandedStage(
                                 Spacer(Modifier.width(22.dp))
                                 Column(Modifier.weight(1f)) {
                                     TText(
-                                        "الموسم ${expanded.season} • الحلقة ${expanded.episode}",
+                                        "${seasonLabel(expanded.season)} • الحلقة ${expanded.episode}",
                                         fontSize = 14.sp, color = Color.White.copy(alpha = 0.7f)
                                     )
                                     Spacer(Modifier.height(4.dp))
@@ -861,3 +974,6 @@ fun SourcesPanel(
         }
     }
 }
+
+private fun seasonLabel(season: Int): String =
+    if (season == 0) "حلقات خاصة" else "الموسم $season"
