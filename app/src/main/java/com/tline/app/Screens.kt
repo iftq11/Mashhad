@@ -76,12 +76,12 @@ fun ScreenScaffold(
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Box(
             Modifier.fillMaxSize().background(
-                Brush.verticalGradient(listOf(Color(0xFF151A26), Color(0xFF0B0D12)))
+                Brush.verticalGradient(listOf(Color(0xFF171B22), Color(0xFF0A0C10)))
             )
         ) {
             Column(Modifier.fillMaxSize().padding(horizontal = 44.dp, vertical = 32.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TText(title, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                    TText(title, fontSize = 30.sp, fontWeight = FontWeight.Black)
                     Spacer(Modifier.weight(1f))
                     val backFocus = remember { FocusRequester() }
                     LaunchedEffect(Unit) {
@@ -206,7 +206,7 @@ fun ProfilesScreen(
     }
 }
 
-// ---------- Settings ----------
+// ---------- Settings (frosted-matte, premium layout) ----------
 
 @Composable
 fun SettingsScreen(
@@ -216,95 +216,218 @@ fun SettingsScreen(
     onManageProfiles: () -> Unit,
     onBack: () -> Unit
 ) {
-    ScreenScaffold("الإعدادات", onBack) {
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(26.dp)) {
-            item {
-                Row(
-                    Modifier.fillMaxWidth().liquidGlass(22.dp, 0.14f).padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0xFF171B22), Color(0xFF0A0C10)))
+            )
+        ) {
+            // Soft ambient glow, top corner — matte, no shine.
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .size(520.dp)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = 0.07f), Color.Transparent)
+                        )
+                    )
+            )
+            Column(Modifier.fillMaxSize().padding(horizontal = 52.dp, vertical = 30.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        TText("TLine", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = Color.White.copy(alpha = 0.45f), maxLines = 1)
+                        TText("الإعدادات", fontSize = 32.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    val backFocus = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        try { backFocus.requestFocus() } catch (e: Exception) { }
+                    }
+                    GlassButton("رجوع", modifier = Modifier.focusRequester(backFocus)) { onBack() }
+                }
+                Spacer(Modifier.height(22.dp))
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    contentPadding = PaddingValues(bottom = 28.dp)
                 ) {
-                    ProfileAvatar(profile, 52.dp)
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        TText(profile.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        TText("هذه الإعدادات خاصة بهذا الملف فقط.", fontSize = 13.sp, color = Color.White.copy(alpha = 0.65f))
+                    item {
+                        // Profile hero
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(Color(0xFF33373F).copy(alpha = 0.72f))
+                                .border(1.dp, Color.White.copy(alpha = 0.13f), RoundedCornerShape(26.dp))
+                                .padding(horizontal = 26.dp, vertical = 20.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ProfileAvatar(profile, 64.dp)
+                            Spacer(Modifier.width(18.dp))
+                            Column(Modifier.weight(1f)) {
+                                TText(profile.name, fontSize = 23.sp, fontWeight = FontWeight.Black, maxLines = 1)
+                                TText(
+                                    "هذه الإعدادات خاصة بهذا الملف فقط، وتُحفظ تلقائيًا.",
+                                    fontSize = 13.sp, color = Color.White.copy(alpha = 0.6f), maxLines = 1
+                                )
+                            }
+                            GlassButton("تبديل / إدارة الملفات") { onManageProfiles() }
+                        }
                     }
-                    GlassButton("تبديل / إدارة الملفات") { onManageProfiles() }
-                }
-            }
-            item {
-                SettingsSection("الخط العربي") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        fontOptions.forEach { option ->
-                            Chip(option.label, selected = settings.fontId == option.id) {
-                                onSettingsChange(settings.copy(fontId = option.id))
+                    item {
+                        SettingsSection("الخط العربي", "شكل حروف الواجهة") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                fontOptions.forEach { option ->
+                                    Chip(option.label, selected = settings.fontId == option.id) {
+                                        onSettingsChange(settings.copy(fontId = option.id))
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-            item {
-                SettingsSection("لون إطار العنصر المحدد") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        borderColorOptions.forEach { (color, label) ->
-                            Chip(label, selected = settings.borderColor == color) {
-                                onSettingsChange(settings.copy(borderColor = color))
+                    item {
+                        SettingsSection("حجم الخط", "حجم نصوص الواجهة كلها") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    listOf(
+                                        0.8f to "صغير جدًا", 0.9f to "صغير", 1f to "متوسط",
+                                        1.12f to "كبير", 1.25f to "كبير جدًا"
+                                    ).forEach { (scale, label) ->
+                                        Chip(label, selected = settings.fontScale == scale) {
+                                            onSettingsChange(settings.copy(fontScale = scale))
+                                        }
+                                    }
+                                }
+                                TText(
+                                    "معاينة: فيلم الليلة يبدأ بعد قليل",
+                                    fontSize = 17.sp, color = Color.White.copy(alpha = 0.75f), maxLines = 1
+                                )
                             }
                         }
                     }
-                }
-            }
-            item {
-                SettingsSection("حجم البوستر") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(0.8f to "صغير", 1f to "متوسط", 1.2f to "كبير", 1.4f to "كبير جدًا").forEach { (scale, label) ->
-                            Chip(label, selected = settings.posterScale == scale) {
-                                onSettingsChange(settings.copy(posterScale = scale))
+                    item {
+                        SettingsSection("لون إطار التحديد", "إطار العنصر الواقف عليه بالريموت") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                borderColorOptions.forEach { (color, label) ->
+                                    var focused by remember(color) { mutableStateOf(false) }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Box(
+                                            Modifier.size(44.dp).clip(CircleShape)
+                                                .background(Color(color))
+                                                .border(
+                                                    if (focused || settings.borderColor == color) 3.dp else 1.dp,
+                                                    if (focused) Color.White else Color.White.copy(alpha = 0.35f),
+                                                    CircleShape
+                                                )
+                                                .onFocusChanged { focused = it.isFocused }
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null
+                                                ) { onSettingsChange(settings.copy(borderColor = color)) }
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        TText(
+                                            label, fontSize = 12.sp, maxLines = 1,
+                                            color = Color.White.copy(
+                                                alpha = if (settings.borderColor == color) 1f else 0.6f
+                                            ),
+                                            fontWeight = if (settings.borderColor == color) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-            item {
-                SettingsSection("المسافة بين البوسترات") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(8 to "ضيقة", 14 to "متوسطة", 22 to "واسعة", 32 to "واسعة جدًا").forEach { (spacing, label) ->
-                            Chip(label, selected = settings.posterSpacing == spacing) {
-                                onSettingsChange(settings.copy(posterSpacing = spacing))
+                    item {
+                        SettingsSection("حجم البوستر", "حجم بوسترات الكتالوجات") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf(0.8f to "صغير", 1f to "متوسط", 1.2f to "كبير", 1.4f to "كبير جدًا")
+                                    .forEach { (scale, label) ->
+                                        Chip(label, selected = settings.posterScale == scale) {
+                                            onSettingsChange(settings.copy(posterScale = scale))
+                                        }
+                                    }
                             }
                         }
                     }
-                }
-            }
-            item {
-                SettingsSection("عدد عناصر كل صف (من ٦ إلى ٢٤)") {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        GlassButton("−") {
-                            onSettingsChange(settings.copy(rowCount = (settings.rowCount - 1).coerceIn(6, 24)))
+                    item {
+                        SettingsSection("المسافة بين البوسترات", "الفراغ بين بوستر وآخر") {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                listOf(8 to "ضيقة", 14 to "متوسطة", 22 to "واسعة", 32 to "واسعة جدًا")
+                                    .forEach { (spacing, label) ->
+                                        Chip(label, selected = settings.posterSpacing == spacing) {
+                                            onSettingsChange(settings.copy(posterSpacing = spacing))
+                                        }
+                                    }
+                            }
                         }
-                        TText("${settings.rowCount}", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        GlassButton("+") {
-                            onSettingsChange(settings.copy(rowCount = (settings.rowCount + 1).coerceIn(6, 24)))
+                    }
+                    item {
+                        SettingsSection("عناصر كل صف", "من ٦ إلى ٢٤، الافتراضي ١٦") {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    GlassButton("−") {
+                                        onSettingsChange(
+                                            settings.copy(rowCount = (settings.rowCount - 1).coerceIn(6, 24))
+                                        )
+                                    }
+                                    TText("${settings.rowCount}", fontSize = 26.sp, fontWeight = FontWeight.Black)
+                                    GlassButton("+") {
+                                        onSettingsChange(
+                                            settings.copy(rowCount = (settings.rowCount + 1).coerceIn(6, 24))
+                                        )
+                                    }
+                                }
+                                Box(
+                                    Modifier.fillMaxWidth(0.7f).height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                ) {
+                                    Box(
+                                        Modifier.fillMaxWidth((settings.rowCount - 6) / 18f)
+                                            .height(8.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(LocalBorderColor.current)
+                                    )
+                                }
+                            }
                         }
-                        TText("الافتراضي ١٦", fontSize = 14.sp, color = Color.White.copy(alpha = 0.65f))
+                    }
+                    item {
+                        UpdateSection()
                     }
                 }
-            }
-            item {
-                UpdateSection()
             }
         }
     }
 }
 
+/** Two-column matte section: label/description at the right, controls beside it. */
 @Composable
-private fun SettingsSection(title: String, content: @Composable () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().liquidGlass(22.dp, 0.12f).padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+private fun SettingsSection(title: String, desc: String, content: @Composable () -> Unit) {
+    var hasFocus by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF2B2F36).copy(alpha = if (hasFocus) 0.92f else 0.66f))
+            .border(
+                1.dp,
+                Color.White.copy(alpha = if (hasFocus) 0.32f else 0.11f),
+                RoundedCornerShape(24.dp)
+            )
+            .onFocusChanged { hasFocus = it.hasFocus }
+            .padding(horizontal = 26.dp, vertical = 20.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        TText(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        content()
+        Column(Modifier.width(230.dp)) {
+            TText(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            TText(desc, fontSize = 12.sp, lineHeight = 17.sp, color = Color.White.copy(alpha = 0.55f))
+        }
+        Spacer(Modifier.width(28.dp))
+        Box(Modifier.weight(1f)) { content() }
     }
 }
 
@@ -721,7 +844,7 @@ private fun UpdateSection() {
         }
     }
 
-    SettingsSection("تحديث التطبيق") {
+    SettingsSection("تحديث التطبيق", "التحقق والتثبيت من داخل التطبيق") {
         TText(status, fontSize = 16.sp, lineHeight = 24.sp, color = Color.White.copy(alpha = 0.9f))
         if (downloading || progress in 0..100) {
             if (progress >= 0) {
