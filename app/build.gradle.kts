@@ -8,16 +8,41 @@ android {
     namespace = "com.tline.app"
     compileSdk = 34
 
+    // Stable signing (optional): when the KEYSTORE_* environment variables
+    // are present (CI secrets), every build is signed with the same key so
+    // the TV accepts updates over the previous install. Without them the
+    // build falls back to the default debug signing, so local builds work.
+    val keystorePath = System.getenv("KEYSTORE_PATH")
+    val hasStableSigning = !keystorePath.isNullOrBlank() &&
+        System.getenv("KEYSTORE_PASSWORD") != null &&
+        System.getenv("KEY_ALIAS") != null &&
+        System.getenv("KEY_PASSWORD") != null
+    signingConfigs {
+        if (hasStableSigning) {
+            create("stable") {
+                storeFile = file(keystorePath!!)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.tline.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
+        versionCode = 4
         versionName = "0.1.0"
     }
 
     buildTypes {
+        debug {
+            if (hasStableSigning) signingConfig = signingConfigs.getByName("stable")
+        }
         release {
+            if (hasStableSigning) signingConfig = signingConfigs.getByName("stable")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
