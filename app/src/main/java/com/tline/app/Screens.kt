@@ -632,7 +632,7 @@ fun SearchScreen(
 }
 
 
-// ---------- In-app update from GitHub Releases (iftq11/TLine, tag "latest") ----------
+// ---------- In-app update from GitHub Releases (iftq11/Mashhad, tag "latest") ----------
 
 private data class ReleaseAsset(
     val downloadUrl: String,
@@ -657,12 +657,12 @@ private fun formatReleaseDate(millis: Long): String {
 }
 
 private suspend fun fetchLatestReleaseAsset(): ReleaseAsset = withContext(Dispatchers.IO) {
-    val conn = URL("https://api.github.com/repos/iftq11/TLine/releases/latest")
+    val conn = URL("https://api.github.com/repos/iftq11/Mashhad/releases/latest")
         .openConnection() as HttpURLConnection
     conn.connectTimeout = 15000
     conn.readTimeout = 15000
     conn.setRequestProperty("Accept", "application/vnd.github+json")
-    conn.setRequestProperty("User-Agent", "TLine-AndroidTV")
+    conn.setRequestProperty("User-Agent", "Mashhad-AndroidTV")
     try {
         if (conn.responseCode !in 200..299) {
             throw IllegalStateException("GitHub HTTP ${conn.responseCode}")
@@ -801,7 +801,7 @@ private fun UpdateSection() {
                     val conn = URL(a.downloadUrl).openConnection() as HttpURLConnection
                     conn.connectTimeout = 20000
                     conn.readTimeout = 30000
-                    conn.setRequestProperty("User-Agent", "TLine-AndroidTV")
+                    conn.setRequestProperty("User-Agent", "Mashhad-AndroidTV")
                     try {
                         if (conn.responseCode !in 200..299) {
                             throw IllegalStateException("HTTP ${conn.responseCode}")
