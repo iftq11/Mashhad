@@ -115,6 +115,11 @@ fun Modifier.liquidGlass(corner: Dp = 20.dp, alpha: Float = 0.16f): Modifier {
         .border(1.dp, Color.White.copy(alpha = 0.13f), shape)
 }
 
+/**
+ * Apple TV style option button: near-black pill, white text; focused it
+ * turns white with dark text and grows slightly. Single-glyph labels
+ * (+, ✓, ℹ, −) become dark circles, like the reference.
+ */
 @Composable
 fun GlassButton(
     text: String,
@@ -125,35 +130,48 @@ fun GlassButton(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, tween(170), label = "btnScale")
-    val borderW by animateDpAsState(if (focused) 2.5.dp else 1.dp, tween(170), label = "btnBorder")
-    val borderColor by animateColorAsState(
-        if (focused) LocalBorderColor.current else Color.White.copy(alpha = 0.35f),
-        tween(170), label = "btnBorderColor"
+    val scale by animateFloatAsState(if (focused) 1.06f else 1f, tween(200), label = "btnScale")
+    val bg by animateColorAsState(
+        when {
+            focused -> Color.White
+            selected -> Color.White.copy(alpha = 0.88f)
+            else -> Color.Black.copy(alpha = 0.78f)
+        },
+        tween(200), label = "btnBg"
     )
-    val shape = RoundedCornerShape(16.dp)
+    val fg by animateColorAsState(
+        if (focused || selected) Color(0xFF101216) else Color.White,
+        tween(200), label = "btnFg"
+    )
+    val circular = icon.isBlank() && text.trim().length <= 2
+    val shape = if (circular) CircleShape else RoundedCornerShape(999.dp)
     Box(
         modifier = modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(if (circular) Modifier.size(52.dp) else Modifier)
             .clip(shape)
-            .background(
-                if (selected) Color.White.copy(alpha = 0.92f)
-                else Color(0xFF3A3F47).copy(alpha = 0.78f)
+            .background(bg)
+            .border(
+                1.dp,
+                if (focused) Color.White else Color.White.copy(alpha = 0.22f),
+                shape
             )
-            .border(borderW, borderColor, shape)
             .onFocusChanged { focused = it.isFocused; onFocusChanged(it.isFocused) }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onClick() }
-            .padding(horizontal = 18.dp, vertical = 11.dp),
+            .then(
+                if (circular) Modifier
+                else Modifier.padding(horizontal = 26.dp, vertical = 13.dp)
+            ),
         contentAlignment = Alignment.Center
     ) {
         TText(
             text = if (icon.isBlank()) text else "$icon  $text",
-            color = if (selected && !focused) Color(0xFF14161C) else Color.White,
-            fontSize = 15.sp,
-            fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
+            color = fg,
+            fontSize = if (circular) 19.sp else 16.sp,
+            fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1
         )
     }
