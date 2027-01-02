@@ -335,20 +335,20 @@ private fun PlayerIconButton(
     val bg by animateColorAsState(
         when {
             focused -> Color.White
-            selected -> Color.White.copy(alpha = 0.38f)
-            else -> Color.White.copy(alpha = 0.14f)
+            selected -> Color.White.copy(alpha = 0.88f)
+            else -> Color.Black.copy(alpha = 0.78f)
         },
         tween(280), label = "playerIconBg"
     )
     val fg by animateColorAsState(
-        if (focused) Color(0xFF14161C) else Color.White,
+        if (focused || selected) Color(0xFF101216) else Color.White,
         tween(280), label = "playerIconFg"
     )
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0.95f else 0.35f), RoundedCornerShape(24.dp))
+            .border(1.dp, Color.White.copy(alpha = if (focused) 0.95f else 0.22f), RoundedCornerShape(999.dp))
             .onFocusChanged { focused = it.isFocused }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
