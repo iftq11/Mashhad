@@ -20,6 +20,7 @@ data class Profile(
 
 data class SettingsState(
     val fontId: String = "default",
+    val fontScale: Float = 0.9f,
     val borderColor: Int = 0xFFE5484D.toInt(),
     val posterScale: Float = 1f,
     val posterSpacing: Int = 14,
@@ -52,8 +53,14 @@ data class Episode(
     val season: Int = 1,
     val episode: Int = 1,
     val thumbnail: String = "",
-    val overview: String = ""
+    val overview: String = "",
+    val released: String = "",
+    val rating: String = "",
+    val runtime: String = ""
 )
+
+/** On-screen rectangle (px, root coordinates) of the poster a detail was opened from. */
+data class PosterOrigin(val x: Float, val y: Float, val width: Float, val height: Float)
 
 data class MetaItem(
     val id: String,
@@ -148,6 +155,7 @@ object Store {
             val o = JSONObject(raw)
             SettingsState(
                 fontId = o.optString("fontId", "default"),
+                fontScale = o.optDouble("fontScale", 0.9).toFloat().coerceIn(0.75f, 1.3f),
                 borderColor = o.optInt("borderColor", 0xFFE5484D.toInt()),
                 posterScale = o.optDouble("posterScale", 1.0).toFloat().coerceIn(0.7f, 1.5f),
                 posterSpacing = o.optInt("posterSpacing", 14).coerceIn(4, 40),
@@ -159,6 +167,7 @@ object Store {
     fun saveSettings(ctx: Context, profileId: String, s: SettingsState) {
         val o = JSONObject()
             .put("fontId", s.fontId)
+            .put("fontScale", s.fontScale.toDouble())
             .put("borderColor", s.borderColor)
             .put("posterScale", s.posterScale.toDouble())
             .put("posterSpacing", s.posterSpacing)
@@ -240,7 +249,10 @@ fun parseMeta(o: JSONObject): MetaItem {
             season = v.optInt("season", 1),
             episode = v.optInt("episode", v.optInt("number", it + 1)),
             thumbnail = v.optString("thumbnail"),
-            overview = v.optString("overview", v.optString("description"))
+            overview = v.optString("overview", v.optString("description")),
+            released = v.optString("released").substringBefore("T"),
+            rating = v.opt("rating")?.toString()?.takeIf { it != "null" } ?: "",
+            runtime = v.optString("runtime")
         )
     }.filter { it.id.isNotBlank() }
     val ratingRaw = o.opt("imdbRating")?.toString().orEmpty()
