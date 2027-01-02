@@ -235,7 +235,7 @@ fun SettingsScreen(
             Column(Modifier.fillMaxSize().padding(horizontal = 52.dp, vertical = 30.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column {
-                        TText("TLine", fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                        TText("مَشهد", fontSize = 13.sp, fontWeight = FontWeight.Bold,
                             color = Color.White.copy(alpha = 0.45f), maxLines = 1)
                         TText("الإعدادات", fontSize = 32.sp, fontWeight = FontWeight.Black, maxLines = 1)
                     }
@@ -756,7 +756,7 @@ private fun UpdateSection() {
 
     fun installApk(file: File) {
         if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            status = "اسمح لـ TLine بتثبيت التطبيقات من الشاشة التي ستفتح، ثم ارجع واضغط «تنزيل وتثبيت» مرة أخرى."
+            status = "اسمح لـ مَشهد بتثبيت التطبيقات من الشاشة التي ستفتح، ثم ارجع واضغط «تنزيل وتثبيت» مرة أخرى."
             try {
                 val settingsIntent = Intent(
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -764,7 +764,7 @@ private fun UpdateSection() {
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(settingsIntent)
             } catch (e: Exception) {
-                status = "تعذّر فتح إعدادات السماح بالتثبيت. فعّل «تثبيت التطبيقات غير المعروفة» لـ TLine من إعدادات التلفاز."
+                status = "تعذّر فتح إعدادات السماح بالتثبيت. فعّل «تثبيت التطبيقات غير المعروفة» لـ مَشهد من إعدادات التلفاز."
             }
             return
         }
