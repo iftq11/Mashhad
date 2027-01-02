@@ -48,6 +48,24 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 @Composable
 fun ScreenScaffold(
@@ -272,6 +290,9 @@ fun SettingsScreen(
                     }
                 }
             }
+            item {
+                UpdateSection()
+            }
         }
     }
 }
@@ -483,6 +504,248 @@ fun SearchScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+
+// ---------- In-app update from GitHub Releases (iftq11/TLine, tag "latest") ----------
+
+private data class ReleaseAsset(
+    val downloadUrl: String,
+    val updatedAt: String,
+    val updatedAtMillis: Long,
+    val sizeBytes: Long
+)
+
+private fun parseGithubDate(value: String): Long {
+    return try {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        fmt.parse(value)?.time ?: 0L
+    } catch (e: Exception) {
+        0L
+    }
+}
+
+private fun formatReleaseDate(millis: Long): String {
+    if (millis <= 0L) return ""
+    return SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(java.util.Date(millis))
+}
+
+private suspend fun fetchLatestReleaseAsset(): ReleaseAsset = withContext(Dispatchers.IO) {
+    val conn = URL("https://api.github.com/repos/iftq11/TLine/releases/latest")
+        .openConnection() as HttpURLConnection
+    conn.connectTimeout = 15000
+    conn.readTimeout = 15000
+    conn.setRequestProperty("Accept", "application/vnd.github+json")
+    conn.setRequestProperty("User-Agent", "TLine-AndroidTV")
+    try {
+        if (conn.responseCode !in 200..299) {
+            throw IllegalStateException("GitHub HTTP ${conn.responseCode}")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val assets = JSONObject(body).optJSONArray("assets")
+            ?: throw IllegalStateException("لا توجد ملفات في أحدث إصدار")
+        var found: ReleaseAsset? = null
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            if (asset.optString("name") == "app-debug.apk") {
+                val updatedAt = asset.optString("updated_at")
+                found = ReleaseAsset(
+                    downloadUrl = asset.optString("browser_download_url"),
+                    updatedAt = updatedAt,
+                    updatedAtMillis = parseGithubDate(updatedAt),
+                    sizeBytes = asset.optLong("size", 0L)
+                )
+                break
+            }
+        }
+        found ?: throw IllegalStateException("لم يُعثر على app-debug.apk في أحدث إصدار")
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun installedUpdateTime(context: Context): Long {
+    return try {
+        val info = if (Build.VERSION.SDK_INT >= 33) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                android.content.pm.PackageManager.PackageInfoFlags.of(0)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+        info.lastUpdateTime
+    } catch (e: Exception) {
+        0L
+    }
+}
+
+@Composable
+private fun UpdateSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("اضغط «التحقق من التحديث» لمعرفة إن كانت هناك نسخة أحدث.") }
+    var asset by remember { mutableStateOf<ReleaseAsset?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var progress by remember { mutableIntStateOf(-1) }
+
+    fun describe(a: ReleaseAsset): String {
+        val date = formatReleaseDate(a.updatedAtMillis)
+        val sizeMb = if (a.sizeBytes > 0) String.format(Locale.US, "%.1f", a.sizeBytes / 1048576.0) else "؟"
+        return "تاريخ الإصدار: $date • الحجم: $sizeMb MB"
+    }
+
+    fun evaluate(a: ReleaseAsset) {
+        val prefs = context.getSharedPreferences("tline_update", Context.MODE_PRIVATE)
+        val stored = prefs.getString("asset_updated_at", "") ?: ""
+        val installedAt = installedUpdateTime(context)
+        val upToDate = stored == a.updatedAt ||
+            (a.updatedAtMillis > 0 && installedAt > 0 && a.updatedAtMillis <= installedAt + 60_000L)
+        status = if (upToDate) {
+            "أنت على أحدث نسخة ✓\n${describe(a)}"
+        } else {
+            "يوجد تحديث جديد متاح.\n${describe(a)}"
+        }
+    }
+
+    fun check() {
+        if (busy || downloading) return
+        busy = true
+        progress = -1
+        status = "جارٍ التحقق من التحديث…"
+        scope.launch {
+            try {
+                val a = fetchLatestReleaseAsset()
+                asset = a
+                evaluate(a)
+            } catch (e: Exception) {
+                status = "تعذّر التحقق من التحديث. تأكد من الاتصال بالإنترنت وحاول مرة أخرى."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun installApk(file: File) {
+        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+            status = "اسمح لـ TLine بتثبيت التطبيقات من الشاشة التي ستفتح، ثم ارجع واضغط «تنزيل وتثبيت» مرة أخرى."
+            try {
+                val settingsIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(settingsIntent)
+            } catch (e: Exception) {
+                status = "تعذّر فتح إعدادات السماح بالتثبيت. فعّل «تثبيت التطبيقات غير المعروفة» لـ TLine من إعدادات التلفاز."
+            }
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            status = "بدأ التثبيت. أكمل الخطوات على الشاشة."
+        } catch (e: Exception) {
+            status = "تعذّر فتح مثبّت الحزم. جرّب مرة أخرى."
+        }
+    }
+
+    fun downloadAndInstall() {
+        if (busy || downloading) return
+        downloading = true
+        progress = 0
+        status = "جارٍ تنزيل أحدث نسخة…"
+        scope.launch {
+            try {
+                val a = asset ?: fetchLatestReleaseAsset().also { asset = it }
+                val file = withContext(Dispatchers.IO) {
+                    val dir = File(context.cacheDir, "updates")
+                    if (!dir.exists()) dir.mkdirs()
+                    val out = File(dir, "app-debug.apk")
+                    val conn = URL(a.downloadUrl).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 20000
+                    conn.readTimeout = 30000
+                    conn.setRequestProperty("User-Agent", "TLine-AndroidTV")
+                    try {
+                        if (conn.responseCode !in 200..299) {
+                            throw IllegalStateException("HTTP ${conn.responseCode}")
+                        }
+                        val total = if (a.sizeBytes > 0) a.sizeBytes else conn.contentLengthLong
+                        conn.inputStream.use { input ->
+                            out.outputStream().use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                var done = 0L
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    output.write(buffer, 0, read)
+                                    done += read
+                                    if (total > 0) {
+                                        val pct = ((done * 100) / total).toInt().coerceIn(0, 100)
+                                        withContext(Dispatchers.Main) { progress = pct }
+                                    }
+                                }
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                    out
+                }
+                progress = 100
+                context.getSharedPreferences("tline_update", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("asset_updated_at", a.updatedAt)
+                    .putLong("asset_size", a.sizeBytes)
+                    .apply()
+                status = "اكتمل التنزيل. ${describe(a)}"
+                installApk(file)
+            } catch (e: Exception) {
+                status = "فشل التنزيل. تأكد من الاتصال بالإنترنت وحاول مرة أخرى."
+            } finally {
+                downloading = false
+            }
+        }
+    }
+
+    SettingsSection("تحديث التطبيق") {
+        TText(status, fontSize = 16.sp, lineHeight = 24.sp, color = Color.White.copy(alpha = 0.9f))
+        if (downloading || progress in 0..100) {
+            if (progress >= 0) {
+                Box(
+                    Modifier.fillMaxWidth().height(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(progress / 100f).height(12.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(LocalBorderColor.current)
+                    )
+                }
+                TText(
+                    if (downloading) "جارٍ التنزيل… $progress٪" else "اكتمل التنزيل ١٠٠٪",
+                    fontSize = 15.sp,
+                    color = Color.White.copy(alpha = 0.85f)
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            GlassButton(if (busy) "جارٍ التحقق…" else "التحقق من التحديث") { check() }
+            GlassButton(if (downloading) "جارٍ التنزيل…" else "تنزيل وتثبيت أحدث نسخة") { downloadAndInstall() }
         }
     }
 }
