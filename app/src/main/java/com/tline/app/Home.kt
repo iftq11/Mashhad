@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,13 +45,14 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
@@ -65,7 +64,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class MenuAction { SETTINGS, ADDONS, LIBRARY, SEARCH }
+enum class MenuAction { HOME, SETTINGS, ADDONS, LIBRARY, SEARCH }
 
 @Composable
 fun HomeScreen(
@@ -73,13 +72,20 @@ fun HomeScreen(
     settings: SettingsState,
     rows: List<CatalogRow>,
     loading: Boolean,
-    onOpenItem: (MetaItem) -> Unit,
+    onOpenItem: (MetaItem, List<MetaItem>, Int, PosterOrigin?) -> Unit,
     onMenu: (MenuAction) -> Unit
 ) {
     // Catalogs start from the right (RTL): first poster is rightmost,
     // moving left continues the row.
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         var selected by remember(rows) { mutableStateOf(rows.firstOrNull()?.items?.firstOrNull()) }
+        var heroItem by remember(rows) { mutableStateOf(rows.firstOrNull()?.items?.firstOrNull()) }
+        // Debounce the hero: during fast D-pad movement the backdrop/info
+        // only catch up once focus settles, avoiding image churn per step.
+        LaunchedEffect(selected) {
+            delay(190)
+            heroItem = selected
+        }
         var counter by remember { mutableStateOf("") }
         var counterRow by remember { mutableStateOf(-1) }
         var focusedRow by remember { mutableStateOf(0) }
@@ -152,12 +158,13 @@ fun HomeScreen(
             Column(Modifier.fillMaxSize()) {
                 // ---- Hero: roughly the top half only, poster row fully visible below ----
                 Box(Modifier.fillMaxWidth().height(286.dp)) {
-                    Crossfade(targetState = selected, animationSpec = tween(650), label = "heroBg") { item ->
+                    Crossfade(targetState = heroItem, animationSpec = tween(380), label = "heroBg") { item ->
                         Box(Modifier.fillMaxSize()) {
                             val bg = item?.background?.ifBlank { item.poster }.orEmpty()
                             if (bg.isNotBlank()) {
                                 AsyncImage(
-                                    model = bg,
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(bg).size(1280, 720).crossfade(150).build(),
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
@@ -216,7 +223,7 @@ fun HomeScreen(
                     }
 
                     // Hero info on the black gradient (right side)
-                    val item = selected
+                    val item = heroItem
                     if (item != null) {
                         Column(
                             Modifier.width(600.dp)
@@ -225,14 +232,15 @@ fun HomeScreen(
                         ) {
                             if (item.logo.isNotBlank()) {
                                 AsyncImage(
-                                    model = item.logo,
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(item.logo).size(560, 180).crossfade(120).build(),
                                     contentDescription = item.name,
                                     contentScale = ContentScale.Fit,
                                     alignment = Alignment.CenterStart,
                                     modifier = Modifier.height(56.dp).width(320.dp)
                                 )
                             } else {
-                                TText(item.name, fontSize = 40.sp, fontWeight = FontWeight.Black, maxLines = 1, lineHeight = 44.sp)
+                                TText(item.name, fontSize = 35.sp, fontWeight = FontWeight.Black, maxLines = 1, lineHeight = 39.sp)
                             }
                             Spacer(Modifier.height(8.dp))
                             val meta = listOf(
@@ -279,7 +287,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(24.dp)
                     ) {
-                        itemsIndexed(rows) { rowIndex, row ->
+                        itemsIndexed(rows, key = { _, row -> row.title }) { rowIndex, row ->
                             Column {
                                 Row(
                                     Modifier.fillMaxWidth().padding(horizontal = 36.dp),
@@ -310,7 +318,9 @@ fun HomeScreen(
                                     contentPadding = PaddingValues(horizontal = 36.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.spacedBy(settings.posterSpacing.dp)
                                 ) {
-                                    itemsIndexed(row.items) { index, item ->
+                                    itemsIndexed(row.items, key = { index, item -> "${item.type}:${item.id}:$index" }) { index, item ->
+                                        // Non-state holder: updating it during scroll must not recompose.
+                                        val originHolder = remember(item.id, index) { arrayOfNulls<PosterOrigin>(1) }
                                         Box(Modifier.focusRequester(focusFor(rowIndex, index))) {
                                             PosterCard(
                                                 item = item,
@@ -322,7 +332,8 @@ fun HomeScreen(
                                                     focusedRow = rowIndex
                                                     focusedIndex = index
                                                 },
-                                                onClick = { onOpenItem(item) }
+                                                onClick = { onOpenItem(item, row.items, index, originHolder[0]) },
+                                                onPosterPositioned = { originHolder[0] = it }
                                             )
                                         }
                                     }
@@ -333,46 +344,50 @@ fun HomeScreen(
                 }
             }
 
-            // ---- Hidden menu: slides in gradually from the right, over the content ----
+            // ---- Hidden menu: floating frosted-matte panel at the top-right ----
+            // NOTE: in RTL, Alignment.TopStart is the physical right side;
+            // TopEnd/CenterEnd would put it on the left (the previous bug).
             AnimatedVisibility(
                 visible = menuVisible,
                 enter = slideInHorizontally(tween(420)) { it } + fadeIn(tween(420)),
-                exit = slideOutHorizontally(tween(340)) { it } + fadeOut(tween(340)),
-                modifier = Modifier.align(Alignment.CenterEnd)
+                exit = slideOutHorizontally(tween(320)) { it } + fadeOut(tween(320)),
+                modifier = Modifier.align(Alignment.TopStart)
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .width(300.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(Color(0xFF141821).copy(alpha = 0.55f), Color(0xFF141821).copy(alpha = 0.92f))
-                            )
-                        )
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(topStart = 0.dp, bottomStart = 0.dp))
-                        .padding(horizontal = 22.dp, vertical = 30.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(top = 16.dp, start = 16.dp)
+                        .width(330.dp)
+                        .clip(RoundedCornerShape(30.dp))
+                        .background(Color(0xFF3B4048).copy(alpha = 0.94f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(30.dp))
+                        .padding(horizontal = 18.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ProfileAvatar(profile, 46.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            TText(profile.name, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                            TText("ملف التعريف", fontSize = 13.sp, color = Color.White.copy(alpha = 0.65f), maxLines = 1)
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ProfileAvatar(profile, 42.dp)
+                        Spacer(Modifier.width(10.dp))
+                        TText(profile.name, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Spacer(Modifier.weight(1f))
+                        if (clock.isNotBlank()) {
+                            TText(clock, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
-                    MenuPill("الإعدادات", "⚙", Modifier.focusRequester(menuFirstFocus), onClose = { closeMenuAndReturn() }) { onMenu(MenuAction.SETTINGS) }
+                    Spacer(Modifier.height(16.dp))
+                    MenuPill("بحث", "⌕", Modifier, onClose = { closeMenuAndReturn() }) { onMenu(MenuAction.SEARCH) }
+                    MenuPill("الرئيسية", "⌂", Modifier.focusRequester(menuFirstFocus), onClose = { closeMenuAndReturn() }) { closeMenuAndReturn() }
                     MenuPill("الإضافات", "🧩", Modifier, onClose = { closeMenuAndReturn() }) { onMenu(MenuAction.ADDONS) }
                     MenuPill("المكتبة", "▦", Modifier, onClose = { closeMenuAndReturn() }) { onMenu(MenuAction.LIBRARY) }
-                    MenuPill("البحث", "⌕", Modifier, onClose = { closeMenuAndReturn() }) { onMenu(MenuAction.SEARCH) }
+                    MenuPill("الإعدادات", "⚙", Modifier, onClose = { closeMenuAndReturn() }) { onMenu(MenuAction.SETTINGS) }
                 }
             }
         }
     }
 }
 
-/** Side-menu item: focused = expanded white pill with dark text (Apple TV style). */
+/** Menu item: icon in a circle at the right, focused = white pill, dark text. */
 @Composable
 private fun MenuPill(
     text: String,
@@ -383,22 +398,18 @@ private fun MenuPill(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg by animateColorAsState(
-        if (focused) Color.White else Color.White.copy(alpha = 0.10f),
-        tween(260), label = "menuPillBg"
+        if (focused) Color.White else Color.Transparent,
+        tween(220), label = "menuPillBg"
     )
     val fg by animateColorAsState(
         if (focused) Color(0xFF14161C) else Color.White,
-        tween(260), label = "menuPillFg"
+        tween(220), label = "menuPillFg"
     )
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, tween(260), label = "menuPillScale")
-    val padH by animateDpAsState(if (focused) 22.dp else 16.dp, tween(260), label = "menuPillPad")
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(24.dp))
             .background(bg)
-            .border(1.dp, Color.White.copy(alpha = if (focused) 0.9f else 0.22f), RoundedCornerShape(18.dp))
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) {
                     onClose()
@@ -412,15 +423,25 @@ private fun MenuPill(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onClick() }
-            .padding(horizontal = padH, vertical = 13.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TText(icon, color = fg, fontSize = 18.sp, maxLines = 1)
-            Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier.width(40.dp).height(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (focused) Color(0xFF14161C).copy(alpha = 0.10f)
+                        else Color.White.copy(alpha = 0.14f)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                TText(icon, color = fg, fontSize = 17.sp, maxLines = 1)
+            }
+            Spacer(Modifier.width(14.dp))
             TText(
                 text,
                 color = fg,
-                fontSize = 18.sp,
+                fontSize = 17.sp,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1
             )
